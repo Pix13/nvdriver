@@ -480,7 +480,7 @@ fn file_states_follow_uvm_ioctl_and_uvm_api_initialize() {
         ),
         Ok(0)
     );
-    for command in [0u32, 1, 0x20, 0x4c, 0x51, 0x7ff, 0x3000_0003] {
+    for command in [0u32, 0x20, 0x51, 0x52, 0x53, 0x7fe, 0x3000_0003] {
         assert_eq!(
             file.ioctl(&ENV, &mut mock, command, &mut none, MmTarget::NotUvm),
             Ok(-38)

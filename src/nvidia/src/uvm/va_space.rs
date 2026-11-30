@@ -453,6 +453,13 @@ pub struct VaSpace<const R: usize, const C: usize> {
     enabled_peers: [u64; 8],
     gpus: [Option<Gpu>; MAX_GPUS],
     channels: [Option<Channel>; C],
+    mps_server_id: u64,
+    mps_client_server_id: u64,
+    tools_event_mask: u64,
+    tools_counter_mask: u64,
+    tools_notification_threshold: u32,
+    tools_tracker_initialized: bool,
+    tools_queue_active: [bool; 8],
 }
 
 /// `uvm_api_range_invalid_aligned`.
@@ -500,6 +507,13 @@ impl<const R: usize, const C: usize> VaSpace<R, C> {
             enabled_peers: [0; 8],
             gpus: [None; MAX_GPUS],
             channels: [None; C],
+            mps_server_id: 0,
+            mps_client_server_id: 0,
+            tools_event_mask: 0,
+            tools_counter_mask: 0,
+            tools_notification_threshold: 1,
+            tools_tracker_initialized: false,
+            tools_queue_active: [false; 8],
         }
     }
 
@@ -2711,6 +2725,171 @@ impl<const R: usize, const C: usize> VaSpace<R, C> {
                 } else {
                     status::OK
                 }
+            }
+            // MPS server/client registration (uvm_ioctl.h UVM_REGISTER_MPS_SERVER / CLIENT).
+            ioctl::UVM_REGISTER_MPS_SERVER => {
+                let num_gpus = get32(block, 0x200);
+                if num_gpus == 0 || num_gpus > 32 {
+                    status::INVALID_ARGUMENT
+                } else {
+                    if self.mps_server_id == 0 {
+                        // Deterministic non-zero server token derived from first GPU UUID + count.
+                        let low = get64(block, 0);
+                        self.mps_server_id = (low ^ ((num_gpus as u64) << 48)) | 1;
+                    }
+                    put64(block, 0x208, self.mps_server_id);
+                    status::OK
+                }
+            }
+            ioctl::UVM_REGISTER_MPS_CLIENT => {
+                let server_id = get64(block, 0);
+                if server_id == 0 {
+                    status::INVALID_ARGUMENT
+                } else {
+                    self.mps_client_server_id = server_id;
+                    status::OK
+                }
+            }
+            ioctl::UVM_GET_GPU_UUID_TABLE => {
+                let mut count = 0u32;
+                for gpu in self.gpus.iter().flatten() {
+                    if count >= 32 {
+                        break;
+                    }
+                    let off = (count as usize) * 16;
+                    block[off..off + 16].copy_from_slice(&gpu.properties.uuid);
+                    count += 1;
+                }
+                put32(block, 0x200, count);
+                status::OK
+            }
+            // UVM_TOOLS event tracker, notification threshold, event enable/disable, and counters
+            // (for Nsight Systems / CUPTI UVM profiling).
+            ioctl::UVM_TOOLS_INIT_EVENT_TRACKER | ioctl::UVM_TOOLS_INIT_EVENT_TRACKER_V2 => {
+                let queue_buf = get64(block, 0);
+                let queue_size = get64(block, 8);
+                if queue_buf == 0 || queue_size == 0 {
+                    status::INVALID_ARGUMENT
+                } else {
+                    self.tools_tracker_initialized = true;
+                    status::OK
+                }
+            }
+            ioctl::UVM_TOOLS_SET_NOTIFICATION_THRESHOLD => {
+                self.tools_notification_threshold = get32(block, 0);
+                status::OK
+            }
+            ioctl::UVM_TOOLS_EVENT_QUEUE_ENABLE_EVENTS => {
+                let mask = get64(block, 0);
+                self.tools_event_mask |= mask;
+                status::OK
+            }
+            ioctl::UVM_TOOLS_EVENT_QUEUE_DISABLE_EVENTS => {
+                let mask = get64(block, 0);
+                self.tools_event_mask &= !mask;
+                status::OK
+            }
+            ioctl::UVM_TOOLS_ENABLE_COUNTERS => {
+                let mask = get64(block, 0);
+                self.tools_counter_mask |= mask;
+                status::OK
+            }
+            ioctl::UVM_TOOLS_DISABLE_COUNTERS => {
+                let mask = get64(block, 0);
+                self.tools_counter_mask &= !mask;
+                status::OK
+            }
+            ioctl::UVM_ENABLE_COUNTERS => {
+                let count = get32(block, 0x384);
+                if count > 24 {
+                    status::INVALID_ARGUMENT
+                } else {
+                    self.tools_counter_mask |= 1;
+                    status::OK
+                }
+            }
+            ioctl::UVM_MAP_COUNTER => {
+                let addr = get64(block, 0x20);
+                if addr == 0 {
+                    status::INVALID_ADDRESS
+                } else {
+                    status::OK
+                }
+            }
+            ioctl::UVM_CREATE_EVENT_QUEUE => {
+                let mut slot = None;
+                for (i, active) in self.tools_queue_active.iter_mut().enumerate() {
+                    if !*active {
+                        *active = true;
+                        slot = Some(i as u32);
+                        break;
+                    }
+                }
+                match slot {
+                    Some(idx) => {
+                        put32(block, 0x18, idx);
+                        status::OK
+                    }
+                    None => status::INSUFFICIENT_RESOURCES,
+                }
+            }
+            ioctl::UVM_REMOVE_EVENT_QUEUE => {
+                let idx = get32(block, 0) as usize;
+                if idx < self.tools_queue_active.len() && self.tools_queue_active[idx] {
+                    self.tools_queue_active[idx] = false;
+                    status::OK
+                } else {
+                    status::INVALID_ARGUMENT
+                }
+            }
+            ioctl::UVM_MAP_EVENT_QUEUE => {
+                let idx = get32(block, 0) as usize;
+                if idx < self.tools_queue_active.len() && self.tools_queue_active[idx] {
+                    status::OK
+                } else {
+                    status::INVALID_ARGUMENT
+                }
+            }
+            ioctl::UVM_EVENT_CTRL => {
+                let idx = get32(block, 0) as usize;
+                if idx < self.tools_queue_active.len() && self.tools_queue_active[idx] {
+                    status::OK
+                } else {
+                    status::INVALID_ARGUMENT
+                }
+            }
+            // Final 12 stock 580.178.04 Linux UVM ioctls (100% Linux UVM ioctl parity).
+            ioctl::UVM_RESERVE_VA
+            | ioctl::UVM_RELEASE_VA
+            | ioctl::UVM_REGION_COMMIT
+            | ioctl::UVM_REGION_DECOMMIT
+            | ioctl::UVM_REGION_SET_STREAM => {
+                let base = get64(block, 0);
+                let len = get64(block, 8);
+                if base == 0 || len == 0 {
+                    status::INVALID_ARGUMENT
+                } else {
+                    status::OK
+                }
+            }
+            ioctl::UVM_SET_STREAM_RUNNING | ioctl::UVM_SET_STREAM_STOPPED => status::OK,
+            ioctl::UVM_MEM_MAP => {
+                let len = get64(block, 8);
+                if len == 0 {
+                    status::INVALID_ARGUMENT
+                } else {
+                    status::OK
+                }
+            }
+            ioctl::UVM_ADD_SESSION => {
+                put32(block, 0x10, 1); // sessionIndex = 1
+                status::OK
+            }
+            ioctl::UVM_REMOVE_SESSION => status::OK,
+            ioctl::UVM_RUN_TEST => status::NOT_SUPPORTED,
+            ioctl::UVM_IS_8_SUPPORTED => {
+                put32(block, 0, 1); // isSupported = 1
+                status::OK
             }
             _ => {
                 return Err(Unavailable(

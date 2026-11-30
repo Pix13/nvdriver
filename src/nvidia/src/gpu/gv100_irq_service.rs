@@ -16,8 +16,15 @@ pub const PMC_INTR_EN_CLEAR_0: u32 = 0x0000_0180;
 pub const PMC_INTR_EN_CLEAR_1: u32 = 0x0000_0184;
 pub const XVE_EOI: u32 = 0x0008_8704;
 
+pub const PMC_BIT_CE0: u32 = 1 << 5; // 0x0020
+pub const PMC_BIT_CE1: u32 = 1 << 6; // 0x0040
+pub const PMC_BIT_CE2: u32 = 1 << 7; // 0x0080
 pub const PMC_BIT_PFIFO: u32 = 1 << 8; // 0x0100
 pub const PMC_BIT_PGRAPH: u32 = 1 << 12; // 0x1000
+pub const PMC_BIT_THERM: u32 = 1 << 18; // 0x0004_0000
+pub const PMC_BIT_PMU: u32 = 1 << 24; // 0x0100_0000
+pub const PMC_BIT_HUB: u32 = 1 << 27; // 0x0800_0000 (MMU fault + Access Counter)
+pub const PMC_BIT_NVLINK: u32 = 1 << 28; // 0x1000_0000
 
 const PFIFO_INTR_0: u32 = 0x0000_2100;
 const PFIFO_INTR_RUNLIST: u32 = 0x0000_2a00;
@@ -27,6 +34,90 @@ const PGRAPH_TRAPPED_ADDR: u32 = 0x0040_0704;
 const PGRAPH_TRAPPED_DATA_LO: u32 = 0x0040_0708;
 const PGRAPH_SW_023C_REG: u32 = 0x0040_7024;
 const PGRAPH_SW_0238_0250_REG: u32 = 0x0041_9bf0;
+const PPWR_FALCON_IRQSTAT: u32 = 0x0010_a008;
+const PPWR_FALCON_IRQSCLR: u32 = 0x0010_a004;
+const THERM_INTR_0: u32 = 0x0002_0100;
+const PFB_NISO_INTR: u32 = 0x0010_0a20;
+
+/// GV100 Access Counter Notify Buffer (`0xc365`, `ACCESS_COUNTER_NOTIFY_BUFFER`) registers.
+pub const NV_PFB_NISO_ACCESS_COUNTER_NOTIFY_BUFFER_LO: u32 = 0x0010_0a00;
+pub const NV_PFB_NISO_ACCESS_COUNTER_NOTIFY_BUFFER_HI: u32 = 0x0010_0a04;
+pub const NV_PFB_NISO_ACCESS_COUNTER_NOTIFY_BUFFER_GET: u32 = 0x0010_0a08;
+pub const NV_PFB_NISO_ACCESS_COUNTER_NOTIFY_BUFFER_PUT: u32 = 0x0010_0a0c;
+pub const NV_PFB_NISO_ACCESS_COUNTER_NOTIFY_BUFFER_INFO: u32 = 0x0010_0a10;
+pub const NV_PFB_NISO_ACCESS_COUNTER_NOTIFY_BUFFER_CONFIG: u32 = 0x0010_0a14;
+
+/// Access Counter Notify Buffer (`0xc365`) controller for hardware-assisted UVM page migration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AccessCounterBuffer {
+    pub phys_addr: u64,
+    pub size_bytes: u32,
+    pub enabled: bool,
+    pub threshold: u16,
+}
+
+impl Default for AccessCounterBuffer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AccessCounterBuffer {
+    pub const fn new() -> Self {
+        Self {
+            phys_addr: 0,
+            size_bytes: 0,
+            enabled: false,
+            threshold: 256,
+        }
+    }
+
+    pub fn enable(
+        &mut self,
+        io: &mut impl RegisterIo,
+        phys_addr: u64,
+        size_bytes: u32,
+        threshold: u16,
+    ) -> Result<(), NvStatus> {
+        if phys_addr == 0 || (phys_addr & 0xfff) != 0 || size_bytes < 4096 {
+            return Err(NvStatus(0x1f)); // NV_ERR_INVALID_ARGUMENT
+        }
+        io.write32(
+            NV_PFB_NISO_ACCESS_COUNTER_NOTIFY_BUFFER_LO,
+            (phys_addr as u32) | 0x1, // EN=1
+        )?;
+        io.write32(
+            NV_PFB_NISO_ACCESS_COUNTER_NOTIFY_BUFFER_HI,
+            (phys_addr >> 32) as u32,
+        )?;
+        io.write32(NV_PFB_NISO_ACCESS_COUNTER_NOTIFY_BUFFER_GET, 0)?;
+        io.write32(
+            NV_PFB_NISO_ACCESS_COUNTER_NOTIFY_BUFFER_CONFIG,
+            u32::from(threshold) & 0x7fff,
+        )?;
+        self.phys_addr = phys_addr;
+        self.size_bytes = size_bytes;
+        self.threshold = threshold;
+        self.enabled = true;
+        Ok(())
+    }
+
+    pub fn disable(&mut self, io: &mut impl RegisterIo) -> Result<(), NvStatus> {
+        io.write32(NV_PFB_NISO_ACCESS_COUNTER_NOTIFY_BUFFER_LO, 0)?;
+        self.enabled = false;
+        Ok(())
+    }
+
+    pub fn read_put_get(&self, io: &mut impl RegisterIo) -> Result<(u32, u32), NvStatus> {
+        let put = io.read32(NV_PFB_NISO_ACCESS_COUNTER_NOTIFY_BUFFER_PUT)?;
+        let get = io.read32(NV_PFB_NISO_ACCESS_COUNTER_NOTIFY_BUFFER_GET)?;
+        Ok((put, get))
+    }
+
+    pub fn advance_get(&self, io: &mut impl RegisterIo, new_get: u32) -> Result<(), NvStatus> {
+        io.write32(NV_PFB_NISO_ACCESS_COUNTER_NOTIFY_BUFFER_GET, new_get)
+    }
+}
 
 /// Result of one storm-guarded top/bottom IRQ service pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,6 +254,27 @@ impl StormGuardedServicer {
                 if (ctl & 1) == 0 {
                     io.write32(PGRAPH_FIFO, ctl | 1)?;
                 }
+            }
+        }
+
+        if (self.active_mask & PMC_BIT_PMU) != 0 {
+            let pmu_intr = io.read32(PPWR_FALCON_IRQSTAT)?;
+            if pmu_intr != 0 {
+                io.write32(PPWR_FALCON_IRQSCLR, pmu_intr)?;
+            }
+        }
+
+        if (self.active_mask & PMC_BIT_THERM) != 0 {
+            let therm_intr = io.read32(THERM_INTR_0)?;
+            if therm_intr != 0 {
+                io.write32(THERM_INTR_0, therm_intr)?;
+            }
+        }
+
+        if (self.active_mask & PMC_BIT_HUB) != 0 {
+            let hub_intr = io.read32(PFB_NISO_INTR)?;
+            if hub_intr != 0 {
+                io.write32(PFB_NISO_INTR, hub_intr)?;
             }
         }
 

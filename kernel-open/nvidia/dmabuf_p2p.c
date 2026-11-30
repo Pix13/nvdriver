@@ -146,6 +146,24 @@ struct dma_buf *nv_rs_dmabuf_export_bar1(struct pci_dev *pdev,
 }
 EXPORT_SYMBOL_GPL(nv_rs_dmabuf_export_bar1);
 
+int nv_rs_dmabuf_export_bar1_fd(struct pci_dev *pdev,
+                                u64 bar1_offset,
+                                u64 size)
+{
+    struct dma_buf *dmabuf;
+    int fd;
+
+    dmabuf = nv_rs_dmabuf_export_bar1(pdev, bar1_offset, size);
+    if (IS_ERR(dmabuf))
+        return PTR_ERR(dmabuf);
+
+    fd = dma_buf_fd(dmabuf, O_RDWR | O_CLOEXEC);
+    if (fd < 0)
+        dma_buf_put(dmabuf);
+    return fd;
+}
+EXPORT_SYMBOL_GPL(nv_rs_dmabuf_export_bar1_fd);
+
 int nv_rs_p2p_get_pages(struct pci_dev *pdev,
                         u64 bar1_offset,
                         u64 length,

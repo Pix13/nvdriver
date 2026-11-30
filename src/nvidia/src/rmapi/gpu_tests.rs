@@ -165,7 +165,7 @@ fn device_node_open_attaches_and_last_close_frees_devices() {
     );
     // A class without a constructor is still unavailable.
     assert_eq!(
-        alloc(&mut node, &who, subdevice, 0x208f, &[]).0,
+        alloc(&mut node, &who, subdevice, 0xa081, &[]).0,
         status::NOT_SUPPORTED.0
     );
     assert_eq!((node.classes.len(), node.server.resource_count()), (3, 3));

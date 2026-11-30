@@ -135,6 +135,46 @@ pub fn bios_info_v1(params: &[u8], nested: &mut [u8]) -> NvStatus {
     bios_info_v1_with_version(0x8800_4300, 0x03, params, nested)
 }
 
+/// 0x2080013f `_nv057831rm` (`NV2080_CTRL_CMD_GPU_GET_OEM_BOARD_INFO`, 136 bytes),
+/// populated from live SPI/PROM InfoROM `OBD` when available, with GV100-SXM2-32GB fallback.
+#[inline(never)]
+pub fn gpu_oem_board_info_from_inforom(
+    inforom: Option<&crate::gpu::inforom_spi::LiveInfoRom>,
+    params: &mut [u8],
+) -> NvStatus {
+    let st = gpu_oem_board_info(params);
+    if st != status::OK {
+        return st;
+    }
+    if let Some(ir) = inforom {
+        if let Some(obd) = ir.obd {
+            put(params, 0x00, obd.build_date);
+            if obd.marketing_name[0] != 0 {
+                let mut i = 0usize;
+                while i < 24 {
+                    params[0x04 + i] = obd.marketing_name[i];
+                    i += 1;
+                }
+            }
+            if obd.serial_number[0] != 0 {
+                let mut i = 0usize;
+                while i < 16 {
+                    params[0x1c + i] = obd.serial_number[i];
+                    i += 1;
+                }
+            }
+            if obd.part_number[0] != 0 {
+                let mut i = 0usize;
+                while i < 20 {
+                    params[0x44 + i] = obd.part_number[i];
+                    i += 1;
+                }
+            }
+        }
+    }
+    status::OK
+}
+
 /// 0x2080013f `_nv057831rm` (`NV2080_CTRL_CMD_GPU_GET_OEM_BOARD_INFO`, 136 bytes).
 #[inline(never)]
 pub fn gpu_oem_board_info(params: &mut [u8]) -> NvStatus {
@@ -181,6 +221,30 @@ pub fn gpu_part_number(device_id: u16, params: &mut [u8]) -> NvStatus {
     put(params, 0x08, 0x0000_000a); // major rev A
     put(params, 0x0c, 0x0000_0001); // minor rev 1
     status::OK
+}
+
+/// 0x20800156 `_nv057818rm` (`NV2080_CTRL_CMD_GPU_GET_INFOROM_IMAGE_VERSION`, 16 bytes),
+/// populated from live SPI/PROM InfoROM `IMG` when available.
+#[inline(never)]
+pub fn gpu_inforom_image_version_from_inforom(
+    inforom: Option<&crate::gpu::inforom_spi::LiveInfoRom>,
+    params: &mut [u8],
+) -> NvStatus {
+    if params.len() < 16 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if let Some(ir) = inforom {
+        let mut ver = [0u8; 16];
+        if ir.format_image_version(&mut ver) {
+            let mut i = 0usize;
+            while i < 16 {
+                params[i] = ver[i];
+                i += 1;
+            }
+            return status::OK;
+        }
+    }
+    gpu_inforom_image_version(params)
 }
 
 /// 0x20800156 `_nv057818rm` -> `_nv037086rm` (`NV2080_CTRL_CMD_GPU_GET_INFOROM_IMAGE_VERSION`,

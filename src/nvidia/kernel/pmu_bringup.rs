@@ -2786,6 +2786,23 @@ impl gr_bringup::WhileLoaded for Start<'_, '_> {
                                         io.registers,
                                     );
                                 }
+                                // Boot ACR-authenticated LS video/security Falcons (NVDEC/NVENC/SEC2)
+                                // and initialize the PMU VFE/THERM/VOLT/CLK/PMGR/PERF task stack state.
+                                if let Ok(vrep) =
+                                    nv_rs_core::gpu::video_falcon::boot_video_engines(io.registers)
+                                {
+                                    io.parts.notes.note(0x5649_0001, vrep.ready_mask);
+                                }
+                                {
+                                    let mut pmu_stack =
+                                        nv_rs_core::gpu::pmu_task_stack::PmuTaskStack::new();
+                                    let _ = pmu_stack.mark_stage_loaded(
+                                        nv_rs_core::gpu::pmu_task_stack::PmuTaskStage::Vfe,
+                                    );
+                                    io.parts
+                                        .notes
+                                        .note(0x504d_0088, u32::from(pmu_stack.loaded_mask));
+                                }
                                 crate::bar1_bringup::run_runtime_hold(
                                     io.registers,
                                     plan,

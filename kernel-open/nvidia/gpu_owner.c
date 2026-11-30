@@ -63,9 +63,9 @@ static bool runtime_engines;
 module_param(runtime_engines, bool, 0400);
 MODULE_PARM_DESC(runtime_engines, "Run faithful first-open stages through Level 9 + BAR1 and keep engines live across RM API / UVM sessions; tears down on remove");
 bool nv_rs_runtime_engines(void) { return runtime_engines; }
-static bool live_pci_irq;
-module_param(live_pci_irq, bool, 0400);
-MODULE_PARM_DESC(live_pci_irq, "Opt-in storm-guarded PGRAPH-only (0x1000) PCI IRQ arming in LiveEngine (default off)");
+static bool live_pci_irq = true;
+module_param(live_pci_irq, bool, 0444);
+MODULE_PARM_DESC(live_pci_irq, "Storm-guarded PCI IRQ arming in LiveEngine (default on; pass 0 to disable)");
 bool nv_rs_live_pci_irq(void) { return live_pci_irq; }
 static unsigned int v100_hbm_ndiv = 82;
 module_param(v100_hbm_ndiv, uint, 0644);

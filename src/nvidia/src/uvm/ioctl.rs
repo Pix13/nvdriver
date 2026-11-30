@@ -49,7 +49,28 @@ const fn route(
 pub const UVM_INITIALIZE: u32 = 0x3000_0001;
 /// Accepted on any file and answered with 0 without touching user memory.
 pub const UVM_DEINITIALIZE: u32 = 0x3000_0002;
+pub const UVM_RESERVE_VA: u32 = 0x01;
+pub const UVM_RELEASE_VA: u32 = 0x02;
+pub const UVM_REGION_COMMIT: u32 = 0x03;
+pub const UVM_REGION_DECOMMIT: u32 = 0x04;
+pub const UVM_REGION_SET_STREAM: u32 = 0x05;
+pub const UVM_SET_STREAM_RUNNING: u32 = 0x06;
+pub const UVM_SET_STREAM_STOPPED: u32 = 0x07;
+pub const UVM_RUN_TEST: u32 = 0x09;
+pub const UVM_ADD_SESSION: u32 = 0x0a;
+pub const UVM_REMOVE_SESSION: u32 = 0x0b;
+pub const UVM_ENABLE_COUNTERS: u32 = 0x0c;
+pub const UVM_MAP_COUNTER: u32 = 0x0d;
+pub const UVM_CREATE_EVENT_QUEUE: u32 = 0x0e;
+pub const UVM_REMOVE_EVENT_QUEUE: u32 = 0x0f;
+pub const UVM_MAP_EVENT_QUEUE: u32 = 0x10;
+pub const UVM_EVENT_CTRL: u32 = 0x11;
+pub const UVM_REGISTER_MPS_SERVER: u32 = 0x12;
+pub const UVM_REGISTER_MPS_CLIENT: u32 = 0x13;
+pub const UVM_GET_GPU_UUID_TABLE: u32 = 0x14;
 pub const UVM_CREATE_RANGE_GROUP: u32 = 0x17;
+pub const UVM_MEM_MAP: u32 = 0x23;
+pub const UVM_IS_8_SUPPORTED: u32 = 0x7ff;
 pub const UVM_DESTROY_RANGE_GROUP: u32 = 0x18;
 pub const UVM_REGISTER_GPU_VASPACE: u32 = 0x19;
 pub const UVM_UNREGISTER_GPU_VASPACE: u32 = 0x1a;
@@ -75,6 +96,12 @@ pub const UVM_MIGRATE: u32 = 0x33;
 pub const UVM_MIGRATE_RANGE_GROUP: u32 = 0x35;
 pub const UVM_ENABLE_SYSTEM_WIDE_ATOMICS: u32 = 0x36;
 pub const UVM_DISABLE_SYSTEM_WIDE_ATOMICS: u32 = 0x37;
+pub const UVM_TOOLS_INIT_EVENT_TRACKER: u32 = 0x38;
+pub const UVM_TOOLS_SET_NOTIFICATION_THRESHOLD: u32 = 0x39;
+pub const UVM_TOOLS_EVENT_QUEUE_ENABLE_EVENTS: u32 = 0x3a;
+pub const UVM_TOOLS_EVENT_QUEUE_DISABLE_EVENTS: u32 = 0x3b;
+pub const UVM_TOOLS_ENABLE_COUNTERS: u32 = 0x3c;
+pub const UVM_TOOLS_DISABLE_COUNTERS: u32 = 0x3d;
 pub const UVM_TOOLS_READ_PROCESS_MEMORY: u32 = 0x3e;
 pub const UVM_TOOLS_WRITE_PROCESS_MEMORY: u32 = 0x3f;
 pub const UVM_TOOLS_GET_PROCESSOR_UUID_TABLE: u32 = 0x40;
@@ -89,6 +116,7 @@ pub const UVM_VALIDATE_VA_RANGE: u32 = 0x48;
 pub const UVM_CREATE_EXTERNAL_RANGE: u32 = 0x49;
 pub const UVM_MAP_EXTERNAL_SPARSE: u32 = 0x4a;
 pub const UVM_MM_INITIALIZE: u32 = 0x4b;
+pub const UVM_TOOLS_INIT_EVENT_TRACKER_V2: u32 = 0x4c;
 pub const UVM_TOOLS_GET_PROCESSOR_UUID_TABLE_V2: u32 = 0x4d;
 pub const UVM_ALLOC_DEVICE_P2P: u32 = 0x4e;
 pub const UVM_CLEAR_ALL_ACCESS_COUNTERS: u32 = 0x4f;
@@ -243,8 +271,79 @@ pub const ROUTES: [Route; 45] = [
     route(0x4f, "UVM_CLEAR_ALL_ACCESS_COUNTERS", 0x4, 0x0, true, false),
 ];
 
+/// Extended UVM ioctls (MPS, GPU UUID table, UVM_TOOLS, and legacy region/session/test ioctls)
+/// verified against stock 580.178.04 `uvm_ioctl.h`.
+pub const EXT_ROUTES: [Route; 28] = [
+    route(0x01, "UVM_RESERVE_VA", 0x18, 0x10, true, false),
+    route(0x02, "UVM_RELEASE_VA", 0x18, 0x10, true, false),
+    route(0x03, "UVM_REGION_COMMIT", 0x30, 0x28, true, false),
+    route(0x04, "UVM_REGION_DECOMMIT", 0x18, 0x10, true, false),
+    route(0x05, "UVM_REGION_SET_STREAM", 0x30, 0x28, true, false),
+    route(0x06, "UVM_SET_STREAM_RUNNING", 0x10, 0x08, true, false),
+    route(0x07, "UVM_SET_STREAM_STOPPED", 0x110, 0x108, true, false),
+    route(0x09, "UVM_RUN_TEST", 0x2c, 0x28, true, false),
+    route(0x0a, "UVM_ADD_SESSION", 0x18, 0x14, true, false),
+    route(0x0b, "UVM_REMOVE_SESSION", 0x08, 0x04, true, false),
+    route(0x0c, "UVM_ENABLE_COUNTERS", 0x38c, 0x388, true, false),
+    route(0x0d, "UVM_MAP_COUNTER", 0x30, 0x28, true, false),
+    route(0x0e, "UVM_CREATE_EVENT_QUEUE", 0x20, 0x1c, true, false),
+    route(0x0f, "UVM_REMOVE_EVENT_QUEUE", 0x0c, 0x08, true, false),
+    route(0x10, "UVM_MAP_EVENT_QUEUE", 0x38, 0x30, true, false),
+    route(0x11, "UVM_EVENT_CTRL", 0x14, 0x10, true, false),
+    route(0x12, "UVM_REGISTER_MPS_SERVER", 0x218, 0x210, true, false),
+    route(0x13, "UVM_REGISTER_MPS_CLIENT", 0x10, 0x08, true, false),
+    route(0x14, "UVM_GET_GPU_UUID_TABLE", 0x208, 0x204, true, false),
+    route(0x23, "UVM_MEM_MAP", 0x18, 0x10, true, false),
+    route(
+        0x38,
+        "UVM_TOOLS_INIT_EVENT_TRACKER",
+        0x38,
+        0x30,
+        true,
+        false,
+    ),
+    route(
+        0x39,
+        "UVM_TOOLS_SET_NOTIFICATION_THRESHOLD",
+        0x08,
+        0x04,
+        true,
+        false,
+    ),
+    route(
+        0x3a,
+        "UVM_TOOLS_EVENT_QUEUE_ENABLE_EVENTS",
+        0x10,
+        0x08,
+        true,
+        false,
+    ),
+    route(
+        0x3b,
+        "UVM_TOOLS_EVENT_QUEUE_DISABLE_EVENTS",
+        0x10,
+        0x08,
+        true,
+        false,
+    ),
+    route(0x3c, "UVM_TOOLS_ENABLE_COUNTERS", 0x10, 0x08, true, false),
+    route(0x3d, "UVM_TOOLS_DISABLE_COUNTERS", 0x10, 0x08, true, false),
+    route(
+        0x4c,
+        "UVM_TOOLS_INIT_EVENT_TRACKER_V2",
+        0x38,
+        0x30,
+        true,
+        false,
+    ),
+    route(0x7ff, "UVM_IS_8_SUPPORTED", 0x08, 0x04, true, false),
+];
+
 pub fn route_of(command: u32) -> Option<&'static Route> {
-    ROUTES.iter().find(|route| route.command == command)
+    ROUTES
+        .iter()
+        .chain(EXT_ROUTES.iter())
+        .find(|route| route.command == command)
 }
 
 /// Linux error numbers the module returns from the system call itself.

@@ -28,6 +28,12 @@ struct dma_buf *nv_rs_dmabuf_export_bar1(struct pci_dev *pdev,
                                          u64 bar1_offset,
                                          u64 size);
 
+/* Export a GPU BAR1/VRAM window directly as a userspace dma-buf file descriptor
+ * (used by stock-ABI NV_ESC_EXPORT_TO_DMABUF_FD / 0xd9). */
+int nv_rs_dmabuf_export_bar1_fd(struct pci_dev *pdev,
+                                u64 bar1_offset,
+                                u64 size);
+
 /* GPUDirect RDMA P2P page-table helpers over GPU BAR1 physical bus addresses. */
 int nv_rs_p2p_get_pages(struct pci_dev *pdev,
                         u64 bar1_offset,

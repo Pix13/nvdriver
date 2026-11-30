@@ -84,6 +84,30 @@ pub const CLASS_SUBDEVICE: u32 = 0x2080;
 pub const CLASS_BINARY_API: u32 = 0x2081;
 pub const CLASS_P2P: u32 = 0x503b;
 pub const CLASS_DEBUGGER: u32 = 0x83de;
+pub const CLASS_DEBUGGER_V2: u32 = 0x83df;
+pub const CLASS_GF100_PROFILER: u32 = 0x90cc;
+pub const CLASS_MAXWELL_PROFILER: u32 = 0xb0cc;
+pub const CLASS_MAXWELL_PROFILER_CONTEXT: u32 = 0xb1cc;
+pub const CLASS_MAXWELL_PROFILER_DEVICE: u32 = 0xb2cc;
+pub const CLASS_ACCESS_COUNTER_NOTIFY_BUFFER: u32 = 0xc365;
+pub const CLASS_MAXWELL_SEC2: u32 = 0xb6b9;
+pub const CLASS_NVENC_SW_SESSION: u32 = 0xa0bc;
+pub const CLASS_NVFBC_SW_SESSION: u32 = 0xa0bd;
+pub const CLASS_GF100_TIMED_SEMAPHORE_SW: u32 = 0x9074;
+pub const CLASS_SUBDEVICE_DIAG: u32 = 0x208f;
+pub const CLASS_NV40_I2C: u32 = 0x402c;
+pub const CLASS_GF100_DISP_SF_USER: u32 = 0x9072;
+pub const CLASS_AMPERE_SMC_PARTITION_REF: u32 = 0xc637;
+pub const CLASS_AMPERE_SMC_EXEC_PARTITION_REF: u32 = 0xc638;
+pub const CLASS_KEPLER_DEVICE_VGPU: u32 = 0xa080;
+pub const CLASS_HOST_VGPU_DEVICE: u32 = 0xa082;
+pub const CLASS_GRID_DISPLAYLESS: u32 = 0xa083;
+pub const CLASS_HOST_VGPU_DEVICE_KERNEL: u32 = 0xa084;
+pub const CLASS_AMP_OFA: u32 = 0xc6fa;
+pub const CLASS_ADA_OFA: u32 = 0xc7fa;
+pub const CLASS_HOPPER_OFA: u32 = 0xc9fa;
+pub const CLASS_AMP_NVJPG: u32 = 0xc4d1;
+pub const CLASS_HOPPER_NVJPG: u32 = 0xc9d1;
 pub const CLASS_CONFIDENTIAL_COMPUTE: u32 = 0xcb33;
 pub const CMD_DEBUG_SET_EXCEPTION_MASK: u32 = 0x83de_0309;
 pub const CMD_DEBUG_READ_ALL_SM_ERROR_STATES: u32 = 0x83de_030c;
@@ -2536,6 +2560,20 @@ pub struct GpuProps {
     /// Latest Xid 31 MMU fault status (`_nv041130rm` -> `0x83de030c` `mmuFaultInfo`).
     pub last_mmu_fault_valid: bool,
     pub last_mmu_fault_info: u32,
+    /// Per-GPU HWPM & SM debugger (`0x83de`/`0x83df`/`0xb0cc`) state.
+    pub hwpm: crate::gpu::hwpm::HwpmState,
+    /// Compact live InfoROM cache populated from SPI/PROM (`inforom_spi`).
+    pub inforom_valid: bool,
+    pub inforom_build_date: u32,
+    pub inforom_img_version: [u8; 16],
+    pub inforom_serial: [u8; 16],
+    pub inforom_part: [u8; 20],
+    /// Per-GPU L2 persisting way reservation (`l2_cache`), CILP/GFXP preemption (`cilp_preempt`),
+    /// Fan 2.0/3.0 PWM cooler (`fan_cooler`), and PCIe BIF/ASPM (`pcie_bif`).
+    pub l2_cache: crate::gpu::l2_cache::L2CachePartition,
+    pub preempt: crate::gpu::cilp_preempt::PreemptController,
+    pub fan: crate::gpu::fan_cooler::FanCoolerState,
+    pub pcie_bif: crate::gpu::pcie_bif::PcieBifState,
 }
 
 impl GpuProps {
@@ -2561,6 +2599,32 @@ impl GpuProps {
             perf_flag_337: false,
             last_mmu_fault_valid: false,
             last_mmu_fault_info: 0,
+            hwpm: crate::gpu::hwpm::HwpmState::new(),
+            inforom_valid: false,
+            inforom_build_date: 0,
+            inforom_img_version: [0; 16],
+            inforom_serial: [0; 16],
+            inforom_part: [0; 20],
+            l2_cache: crate::gpu::l2_cache::L2CachePartition::gv100(),
+            preempt: crate::gpu::cilp_preempt::PreemptController::gv100(),
+            fan: crate::gpu::fan_cooler::FanCoolerState::new(),
+            pcie_bif: crate::gpu::pcie_bif::PcieBifState::new(
+                crate::gpu::pcie_bif::PcieSpeed::Gen3,
+            ),
+        }
+    }
+
+    /// Applies a live SPI/PROM InfoROM snapshot into this GPU's compact RM cache.
+    pub fn apply_inforom(&mut self, ir: &crate::gpu::inforom_spi::LiveInfoRom) {
+        if !ir.valid {
+            return;
+        }
+        self.inforom_valid = true;
+        let _ = ir.format_image_version(&mut self.inforom_img_version);
+        if let Some(obd) = ir.obd {
+            self.inforom_build_date = obd.build_date;
+            self.inforom_serial = obd.serial_number;
+            self.inforom_part = obd.part_number;
         }
     }
 }
@@ -4708,9 +4772,40 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
                 }
                 st
             }
-            CLASS_BINARY_API | CLASS_DEBUGGER | 0x70 | 0x90e7 | 0xc3e0 | 0xc3e1 => {
-                self.child(object, Kind::BinaryApi)
-            }
+            CLASS_BINARY_API
+            | CLASS_DEBUGGER
+            | CLASS_DEBUGGER_V2
+            | CLASS_GF100_PROFILER
+            | CLASS_MAXWELL_PROFILER
+            | CLASS_MAXWELL_PROFILER_CONTEXT
+            | CLASS_MAXWELL_PROFILER_DEVICE
+            | CLASS_ACCESS_COUNTER_NOTIFY_BUFFER
+            | CLASS_MAXWELL_SEC2
+            | CLASS_NVENC_SW_SESSION
+            | CLASS_NVFBC_SW_SESSION
+            | CLASS_GF100_TIMED_SEMAPHORE_SW
+            | CLASS_SUBDEVICE_DIAG
+            | CLASS_NV40_I2C
+            | CLASS_GF100_DISP_SF_USER
+            | CLASS_AMPERE_SMC_PARTITION_REF
+            | CLASS_AMPERE_SMC_EXEC_PARTITION_REF
+            | CLASS_KEPLER_DEVICE_VGPU
+            | CLASS_HOST_VGPU_DEVICE
+            | CLASS_GRID_DISPLAYLESS
+            | CLASS_HOST_VGPU_DEVICE_KERNEL
+            | CLASS_AMP_OFA
+            | CLASS_ADA_OFA
+            | CLASS_HOPPER_OFA
+            | CLASS_AMP_NVJPG
+            | CLASS_HOPPER_NVJPG
+            | 0x70
+            | 0x90e0
+            | 0x90e1
+            | 0x90e7
+            | 0x90e8
+            | 0x90ec
+            | 0xc3e0
+            | 0xc3e1 => self.child(object, Kind::BinaryApi),
             CLASS_CONFIDENTIAL_COMPUTE => self.child(object, Kind::ConfidentialCompute),
             vaspace::CLASS_VASPACE => self.va_space(object, params),
             CLASS_P2P => self.p2p_object(object, params),
@@ -5176,12 +5271,46 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
             CMD_GPU_QUERY_ECC_CONFIGURATION => {
                 crate::rmapi::nvml_ctrl::gpu_query_ecc_configuration(gpu.ecc_enabled, params)
             }
-            CMD_GPU_GET_OEM_BOARD_INFO => crate::rmapi::nvml_ctrl::gpu_oem_board_info(params),
+            CMD_GPU_GET_OEM_BOARD_INFO => {
+                let st = crate::rmapi::nvml_ctrl::gpu_oem_board_info(params);
+                if st == status::OK && gpu.props.inforom_valid {
+                    if gpu.props.inforom_build_date != 0 {
+                        put(params, 0x00, gpu.props.inforom_build_date);
+                    }
+                    if gpu.props.inforom_serial[0] != 0 {
+                        let mut i = 0usize;
+                        while i < 16 {
+                            params[0x1c + i] = gpu.props.inforom_serial[i];
+                            i += 1;
+                        }
+                    }
+                    if gpu.props.inforom_part[0] != 0 {
+                        let mut i = 0usize;
+                        while i < 20 {
+                            params[0x44 + i] = gpu.props.inforom_part[i];
+                            i += 1;
+                        }
+                    }
+                }
+                st
+            }
             CMD_GPU_GET_INFOROM_OBJECT_VERSION => {
                 crate::rmapi::nvml_ctrl::gpu_inforom_object_version(params)
             }
             CMD_GPU_GET_INFOROM_IMAGE_VERSION => {
-                crate::rmapi::nvml_ctrl::gpu_inforom_image_version(params)
+                if gpu.props.inforom_valid
+                    && gpu.props.inforom_img_version[0] != 0
+                    && params.len() >= 16
+                {
+                    let mut i = 0usize;
+                    while i < 16 {
+                        params[i] = gpu.props.inforom_img_version[i];
+                        i += 1;
+                    }
+                    status::OK
+                } else {
+                    crate::rmapi::nvml_ctrl::gpu_inforom_image_version(params)
+                }
             }
             CMD_GPU_VALIDATE_INFOROM => status::OK,
             CMD_GPU_GET_ENGINES_V2 | CMD_GPU_GET_FABRIC_PROBE_STATE => {
@@ -5266,7 +5395,36 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
                 }
                 status::OK
             }
-            CMD_PERF_BOOST | CMD_DEBUG_SET_EXCEPTION_MASK => status::OK,
+            CMD_PERF_BOOST => status::OK,
+            CMD_DEBUG_SET_EXCEPTION_MASK => {
+                gpu.props.hwpm.sm_debugger_attached = true;
+                status::OK
+            }
+            0x83de_0301 => {
+                gpu.props.hwpm.sm_debugger_attached = true;
+                gpu.props.hwpm.sm_stop_on_any_warp = true;
+                status::OK
+            }
+            0x83de_0302 => {
+                gpu.props.hwpm.sm_stop_on_any_warp = false;
+                status::OK
+            }
+            0x83de_0307 => {
+                if params.len() < 4 {
+                    status::INVALID_PARAM_STRUCT
+                } else {
+                    gpu.props.hwpm.sm_debugger_attached = get(params, 0) != 0;
+                    status::OK
+                }
+            }
+            0x83de_0308 => {
+                if params.len() < 4 {
+                    status::INVALID_PARAM_STRUCT
+                } else {
+                    put(params, 0, u32::from(gpu.props.hwpm.sm_debugger_attached));
+                    status::OK
+                }
+            }
             // 0x83de030c `_nv042288rm` -> `_nv056718rm` -> `_nv016059rm` -> `_nv041130rm`:
             // NV83DE_CTRL_CMD_DEBUG_READ_ALL_SM_ERROR_STATES (4824 = 0x12d8 bytes).
             CMD_DEBUG_READ_ALL_SM_ERROR_STATES => {

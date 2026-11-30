@@ -24,6 +24,7 @@
 #ifdef CONFIG_COMPAT
 #include <linux/compat.h>
 #endif
+#include "dmabuf_p2p.h"
 #include "gpu_owner.h"
 #include "ioctl_policy.h"
 #include "rmapi_node.h"
@@ -91,6 +92,10 @@ static void *nv_rs_rmapi_state;
 #define NV_RS_ESC_REGISTER_FD 0xc9
 #define NV_RS_ESC_ALLOC_OS_EVENT 0xce
 #define NV_RS_ESC_FREE_OS_EVENT 0xcf
+#define NV_RS_ESC_QUERY_DEVICE_INTR 0xd5
+#define NV_RS_ESC_SET_NUMA_STATUS 0xd8
+#define NV_RS_ESC_EXPORT_TO_DMABUF_FD 0xd9
+#define NV_RS_DMABUF_EXPORT_IOCTL_SIZE 2608U
 /* The opened file is the owner of the clients allocated through it. `gpu` is the device
  * node's minor number in the Rust GPU table, or -1 for the control node. `control` is the
  * control file NV_ESC_REGISTER_FD associated with this file; the reference is held until
@@ -128,6 +133,9 @@ struct nv_rs_rmapi_gpu_node {
     void (*release)(void *cookie);
     void *cookie;
     struct nv_rs_gpu_owner *owner;
+    struct pci_dev *pdev;
+    s32 numa_status;
+    int minor_index;
 #ifdef CONFIG_PROC_FS
     struct proc_dir_entry *proc_dir;
 #endif
@@ -247,6 +255,8 @@ static unsigned long nv_rs_sysmem_pool_pages;
 #ifdef CONFIG_PROC_FS
 static struct proc_dir_entry *nv_rs_proc_nvidia;
 static struct proc_dir_entry *nv_rs_proc_gpus;
+static struct proc_dir_entry *nv_rs_proc_caps;
+static struct proc_dir_entry *nv_rs_proc_caps_mig;
 
 static int nv_rs_proc_params_show(struct seq_file *m, void *v)
 {
@@ -262,6 +272,55 @@ static int nv_rs_proc_version_show(struct seq_file *m, void *v)
     return 0;
 }
 
+static int nv_rs_proc_cap_show(struct seq_file *m, void *v)
+{
+    (void)v;
+    seq_puts(m, "DeviceFileMinor: 0\nDeviceFileModify: 0\n");
+    return 0;
+}
+
+static int nv_rs_proc_gpu_info_show(struct seq_file *m, void *v)
+{
+    struct nv_rs_rmapi_gpu_node *node = m->private;
+    u16 did = node && node->pdev ? node->pdev->device : 0;
+    u32 irq = node && node->pdev ? node->pdev->irq : 0;
+
+    (void)v;
+    seq_printf(m, "Model: \t\t NVIDIA GPU (0x%04x)\n", did);
+    seq_printf(m, "IRQ:   \t\t %u\n", irq);
+    seq_printf(m, "Bus Location: \t %s\n", node ? node->bdf : "unknown");
+    seq_printf(m, "Device Minor: \t %d\n", node ? node->minor_index : -1);
+    seq_puts(m, "Bus Type: \t PCIe\n");
+    seq_puts(m, "DMA Size: \t 47 bits\n");
+    seq_puts(m, "DMA Mask: \t 0x7fffffffffff\n");
+    seq_printf(m, "Live PCI IRQ: \t %s\n", nv_rs_live_pci_irq() ? "Enabled" : "Disabled");
+    return 0;
+}
+
+static int nv_rs_proc_gpu_power_show(struct seq_file *m, void *v)
+{
+    (void)v;
+    seq_puts(m, "Runtime D3 status:          Not supported\n");
+    seq_puts(m, "Video Memory:               Active\n\n");
+    seq_puts(m, "GPU Hardware Support:\n");
+    seq_puts(m, " Video Memory Self Refresh: Supported\n");
+    seq_puts(m, " Video Memory Off:          Supported\n");
+    return 0;
+}
+
+static int nv_rs_proc_gpu_registry_show(struct seq_file *m, void *v)
+{
+    (void)v;
+    seq_printf(m, "RuntimeEngines=%u\nLivePciIrq=%u\nDynBar1P2P=%u\nUnlockAdaTensor=%u\nDisableEcc=%u\nUnprivProfiling=%u\n",
+               nv_rs_runtime_engines() ? 1u : 0u,
+               nv_rs_live_pci_irq() ? 1u : 0u,
+               nv_rs_dyn_bar1_p2p() ? 1u : 0u,
+               nv_rs_unlock_ada_tensor() ? 1u : 0u,
+               nv_rs_disable_ecc() ? 1u : 0u,
+               nv_rs_unpriv_profiling() ? 1u : 0u);
+    return 0;
+}
+
 static void nv_rs_proc_init(void)
 {
     if (!nv_rs_runtime_engines())
@@ -272,6 +331,15 @@ static void nv_rs_proc_init(void)
     proc_create_single("params", 0444, nv_rs_proc_nvidia, nv_rs_proc_params_show);
     proc_create_single("version", 0444, nv_rs_proc_nvidia, nv_rs_proc_version_show);
     nv_rs_proc_gpus = proc_mkdir("gpus", nv_rs_proc_nvidia);
+    nv_rs_proc_caps = proc_mkdir("capabilities", nv_rs_proc_nvidia);
+    if (nv_rs_proc_caps) {
+        proc_create_single("fabric-imex-mgmt", 0444, nv_rs_proc_caps, nv_rs_proc_cap_show);
+        nv_rs_proc_caps_mig = proc_mkdir("mig", nv_rs_proc_caps);
+        if (nv_rs_proc_caps_mig) {
+            proc_create_single("config", 0444, nv_rs_proc_caps_mig, nv_rs_proc_cap_show);
+            proc_create_single("monitor", 0444, nv_rs_proc_caps_mig, nv_rs_proc_cap_show);
+        }
+    }
 }
 
 static void nv_rs_proc_exit(void)
@@ -280,6 +348,8 @@ static void nv_rs_proc_exit(void)
         proc_remove(nv_rs_proc_nvidia);
         nv_rs_proc_nvidia = NULL;
         nv_rs_proc_gpus = NULL;
+        nv_rs_proc_caps = NULL;
+        nv_rs_proc_caps_mig = NULL;
     }
 }
 #else
@@ -893,6 +963,100 @@ static int nv_rs_rmapi_register(struct file *file, const u8 *top, size_t size)
     return status ? -EINVAL : 0;
 }
 
+/* NV_ESC_QUERY_DEVICE_INTR (0xd5): 8-byte { u32 intrStatus; u32 status; } */
+static int nv_rs_rmapi_query_device_intr(struct file *file, u8 *top, size_t size)
+{
+    struct nv_rs_rmapi_file *context = file->private_data;
+    u32 intr = 0, status = 0;
+
+    if (size != 8)
+        return -EINVAL;
+    mutex_lock(&nv_rs_rmapi_lock);
+    if (context->gpu >= 0 && context->gpu < NV_RS_RMAPI_MAX_GPUS) {
+        struct nv_rs_rmapi_gpu_node *node = &nv_rs_rmapi_gpu_nodes[context->gpu];
+        if (node->live && node->read32)
+            (void)node->read32(node->cookie, 0x100, &intr);
+    }
+    mutex_unlock(&nv_rs_rmapi_lock);
+    memcpy(top, &intr, sizeof(intr));
+    memcpy(top + 4, &status, sizeof(status));
+    return 0;
+}
+
+/* NV_ESC_SET_NUMA_STATUS (0xd8): 4-byte { s32 status; } */
+static int nv_rs_rmapi_set_numa_status(struct file *file, const u8 *top, size_t size)
+{
+    struct nv_rs_rmapi_file *context = file->private_data;
+    s32 st = 0;
+
+    if (size != 4)
+        return -EINVAL;
+    memcpy(&st, top, sizeof(st));
+    if (st < 0 || st > 5)
+        return -EINVAL;
+    mutex_lock(&nv_rs_rmapi_lock);
+    if (context->gpu >= 0 && context->gpu < NV_RS_RMAPI_MAX_GPUS &&
+        nv_rs_rmapi_gpu_nodes[context->gpu].live)
+        nv_rs_rmapi_gpu_nodes[context->gpu].numa_status = st;
+    mutex_unlock(&nv_rs_rmapi_lock);
+    return 0;
+}
+
+/* NV_ESC_EXPORT_TO_DMABUF_FD (0xd9): stock-ABI dma-buf export backed by BAR1 P2PDMA.
+ * Layout verified against stock 580.178.04 nv_ioctl_export_to_dma_buf_fd_t (2608 bytes):
+ *   off 0:    s32 fd (OUT)
+ *   off 24:   u64 totalSize (IN)
+ *   off 552:  u64 offsets[128] (IN)
+ *   off 1576: u64 sizes[128] (IN)
+ *   off 2600: u32 status (OUT) */
+static int nv_rs_rmapi_export_dmabuf(struct file *file, u8 *top, size_t size)
+{
+    struct nv_rs_rmapi_file *context = file->private_data;
+    struct pci_dev *pdev = NULL;
+    u64 total_size = 0, offset0 = 0, size0 = 0, export_size;
+    s32 fd = -1;
+    u32 status = 0x0000001fu; /* NV_ERR_INVALID_ARGUMENT */
+    int gpu;
+
+    if (size != NV_RS_DMABUF_EXPORT_IOCTL_SIZE)
+        return -EINVAL;
+
+    memcpy(&total_size, top + 24, sizeof(total_size));
+    memcpy(&offset0, top + 552, sizeof(offset0));
+    memcpy(&size0, top + 1576, sizeof(size0));
+    export_size = size0 ? size0 : total_size;
+
+    mutex_lock(&nv_rs_rmapi_lock);
+    gpu = context->gpu;
+    if (gpu >= 0 && gpu < NV_RS_RMAPI_MAX_GPUS && nv_rs_rmapi_gpu_nodes[gpu].live) {
+        pdev = nv_rs_rmapi_gpu_nodes[gpu].pdev;
+    } else {
+        for (gpu = 0; gpu < NV_RS_RMAPI_MAX_GPUS; gpu++) {
+            if (nv_rs_rmapi_gpu_nodes[gpu].live && nv_rs_rmapi_gpu_nodes[gpu].pdev) {
+                pdev = nv_rs_rmapi_gpu_nodes[gpu].pdev;
+                break;
+            }
+        }
+    }
+    if (pdev)
+        pci_dev_get(pdev);
+    mutex_unlock(&nv_rs_rmapi_lock);
+
+    if (pdev && export_size > 0) {
+        int res = nv_rs_dmabuf_export_bar1_fd(pdev, offset0, export_size);
+        if (res >= 0) {
+            fd = res;
+            status = 0;
+        }
+    }
+    if (pdev)
+        pci_dev_put(pdev);
+
+    memcpy(top, &fd, sizeof(fd));
+    memcpy(top + 2600, &status, sizeof(status));
+    return 0;
+}
+
 static long nv_rs_rmapi_ioctl(struct file *file, unsigned int command, unsigned long argument)
 {
     struct nv_rs_rmapi_file *context = file->private_data;
@@ -927,6 +1091,18 @@ static long nv_rs_rmapi_ioctl(struct file *file, unsigned int command, unsigned 
     }
     if (request.command == NV_RS_ESC_REGISTER_FD) {
         result = nv_rs_rmapi_register(file, top, request.size);
+        goto copy_top;
+    }
+    if (request.command == NV_RS_ESC_QUERY_DEVICE_INTR) {
+        result = nv_rs_rmapi_query_device_intr(file, top, request.size);
+        goto copy_top;
+    }
+    if (request.command == NV_RS_ESC_SET_NUMA_STATUS) {
+        result = nv_rs_rmapi_set_numa_status(file, top, request.size);
+        goto copy_top;
+    }
+    if (request.command == NV_RS_ESC_EXPORT_TO_DMABUF_FD) {
+        result = nv_rs_rmapi_export_dmabuf(file, top, request.size);
         goto copy_top;
     }
     iterate_fd(current->files, 0, nv_rs_rmapi_match_gpu, &access);
@@ -1193,6 +1369,9 @@ int nv_rs_rmapi_node_gpu_add(struct pci_dev *pdev, u32 boot0)
     node->read32 = NULL;
     node->release = NULL;
     node->cookie = NULL;
+    node->pdev = pdev;
+    node->numa_status = 0;
+    node->minor_index = minor;
     node->live = true;
     mutex_unlock(&nv_rs_rmapi_lock);
     result = misc_register(&node->misc);
@@ -1210,6 +1389,14 @@ int nv_rs_rmapi_node_gpu_add(struct pci_dev *pdev, u32 boot0)
         snprintf(node->bdf, sizeof(node->bdf), "%04x:%02x:%02x.%u",
                  gpu.domain, gpu.bus, gpu.slot, gpu.function);
         node->proc_dir = proc_mkdir(node->bdf, nv_rs_proc_gpus);
+        if (node->proc_dir) {
+            proc_create_single_data("information", 0444, node->proc_dir,
+                                    nv_rs_proc_gpu_info_show, node);
+            proc_create_single_data("power", 0444, node->proc_dir,
+                                    nv_rs_proc_gpu_power_show, node);
+            proc_create_single_data("registry", 0444, node->proc_dir,
+                                    nv_rs_proc_gpu_registry_show, node);
+        }
     }
 #endif
     return minor;
@@ -1358,14 +1545,19 @@ u32 nv_rs_rmapi_handle_rc_fault(u32 gpu_id, u64 inst_ptr, u64 fault_va, u32 xid_
     u32 tsg_id = 0;
     u32 diag[3] = {0, 0, 0};
     u32 notified = 0;
+    char bdf[32];
+
     if (!nv_rs_rmapi_state || !inst_ptr)
         return 0;
+    snprintf(bdf, sizeof(bdf), "%04x:%02x:%02x.0",
+             (gpu_id >> 16) & 0xffffu, (gpu_id >> 8) & 0xffu, gpu_id & 0xffu);
     mutex_lock(&nv_rs_rmapi_lock);
     notified = nv_rs_rmapi_rc_recover_fault(gpu_id, inst_ptr, xid_code, &chid, &tsg_id, diag);
     mutex_unlock(&nv_rs_rmapi_lock);
-    pr_warn("nvidia_rs: Xid %u MMU Fault RC recovery: gpu=0x%x ch=0x%x tsg=%u inst=0x%llx va=0x%llx notified=%u gr_st=0x%x ctx=0x%x eng=0x%x\n",
-            xid_code, gpu_id, chid, tsg_id, (unsigned long long)inst_ptr,
-            (unsigned long long)fault_va, notified, diag[0], diag[1], diag[2]);
+    pr_err("NVRM: Xid (PCI:%s): %u, pid=%d, name=%s, Channel %08x, TSG %u, FaultVA 0x%llx (inst=0x%llx notified=%u gr_st=0x%x ctx=0x%x eng=0x%x)\n",
+           bdf, xid_code, task_pid_nr(current), current->comm,
+           chid, tsg_id, (unsigned long long)fault_va,
+           (unsigned long long)inst_ptr, notified, diag[0], diag[1], diag[2]);
     return notified;
 }
 
