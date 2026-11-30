@@ -3,6 +3,7 @@
 #include <linux/slab.h>
 #include <linux/errno.h>
 #include <linux/hrtimer.h>
+#include <linux/version.h>
 #include <linux/ktime.h>
 #include <linux/timer.h>
 #include <linux/jiffies.h>
@@ -38,7 +39,11 @@ static enum hrtimer_restart fire(struct hrtimer *timer)
 }
 static void fire_jiffy(struct timer_list *timer)
 {
+#if defined(RHEL_RELEASE_CODE) || LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
+    struct nv_rs_nano_timer *owner=timer_container_of(owner,timer,jiffy_timer);
+#else
     struct nv_rs_nano_timer *owner=from_timer(owner,timer,jiffy_timer);
+#endif
     owner->callback(owner->payload);
 }
 static int create(nv_rs_nano_callback callback,void *payload,

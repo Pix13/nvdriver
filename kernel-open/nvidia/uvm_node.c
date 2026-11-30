@@ -10,6 +10,7 @@
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/vmalloc.h>
+#include <linux/version.h>
 #include <linux/workqueue.h>
 #ifdef CONFIG_COMPAT
 #include <linux/compat.h>
@@ -17,6 +18,14 @@
 #include "gpu_owner.h"
 #include "rmapi_node.h"
 #include "uvm_node.h"
+
+/* vm_flags_set()/vm_flags_clear() only exist from 6.3 on; RHEL 5.14 has them
+ * backported, older mainline does not. */
+#if defined(RHEL_RELEASE_CODE) || LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
+#define nv_vm_flags_set(vma, flags) vm_flags_set(vma, flags)
+#else
+#define nv_vm_flags_set(vma, flags) ((vma)->vm_flags |= (flags))
+#endif
 
 #define NV_RS_UVM_MM_INITIALIZE 0x4b
 
@@ -324,7 +333,7 @@ static int nv_rs_uvm_mmap(struct file *file, struct vm_area_struct *vma)
         return -EBADFD;
     shared_rw = (vma->vm_flags & (VM_SHARED | VM_READ | VM_WRITE)) ==
                 (VM_SHARED | VM_READ | VM_WRITE);
-    vma->vm_flags |= VM_MIXEDMAP | VM_DONTEXPAND | VM_DONTCOPY;
+    nv_vm_flags_set(vma, VM_MIXEDMAP | VM_DONTEXPAND | VM_DONTCOPY);
     vma->vm_ops = &nv_rs_uvm_vm_ops;
 
     if (mutex_lock_interruptible(&nv_rs_uvm_lock))

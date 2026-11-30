@@ -16,7 +16,9 @@
 #include <linux/version.h>
 #include "dmabuf_p2p.h"
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 16, 0)
+/* RHEL kernels keep an older version number but backport the DMA_BUF symbol
+ * namespace, so the version check alone would drop the import there. */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 16, 0) || defined(RHEL_RELEASE_CODE)
 MODULE_IMPORT_NS(DMA_BUF);
 #endif
 

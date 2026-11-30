@@ -20,12 +20,23 @@
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/vmalloc.h>
+#include <linux/version.h>
 #ifdef CONFIG_COMPAT
 #include <linux/compat.h>
 #endif
 #include "gpu_owner.h"
 #include "ioctl_policy.h"
 #include "rmapi_node.h"
+
+/* vm_flags_set()/vm_flags_clear() arrived in 6.3; RHEL 5.14 carries them as a
+ * backport, mainline 5.14 and older only have direct vma->vm_flags writes. */
+#if defined(RHEL_RELEASE_CODE) || LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
+#define nv_vm_flags_set(vma, flags) vm_flags_set(vma, flags)
+#define nv_vm_flags_clear(vma, flags) vm_flags_clear(vma, flags)
+#else
+#define nv_vm_flags_set(vma, flags) ((vma)->vm_flags |= (flags))
+#define nv_vm_flags_clear(vma, flags) ((vma)->vm_flags &= ~(flags))
+#endif
 
 struct nv_rs_rmapi_gpu {
     u32 domain;
@@ -1077,24 +1088,24 @@ static int nv_rs_rmapi_mmap(struct file *file, struct vm_area_struct *vma)
         if (!size || size > mapping->io_bytes)
             return -ERANGE;
         if (!(mapping->protection & 2)) {
-            vma->vm_flags &= ~(VM_WRITE | VM_MAYWRITE);
+            nv_vm_flags_clear(vma, VM_WRITE | VM_MAYWRITE);
             vma->vm_page_prot = vm_get_page_prot(vma->vm_flags);
         }
         if (mapping->caching == 2)
             vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
         else
             vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);
-        vma->vm_flags |= VM_IO | VM_PFNMAP | VM_DONTEXPAND | VM_DONTDUMP;
+        nv_vm_flags_set(vma, VM_IO | VM_PFNMAP | VM_DONTEXPAND | VM_DONTDUMP);
         return remap_pfn_range(vma, vma->vm_start, mapping->io_phys >> PAGE_SHIFT,
                                size, vma->vm_page_prot);
     }
     if (mapping->page_index + pages > mapping->alloc->count)
         return -ERANGE;
     if (!(mapping->protection & 2)) {
-        vma->vm_flags &= ~(VM_WRITE | VM_MAYWRITE);
+        nv_vm_flags_clear(vma, VM_WRITE | VM_MAYWRITE);
         vma->vm_page_prot = vm_get_page_prot(vma->vm_flags);
     }
-    vma->vm_flags |= VM_DONTEXPAND | VM_DONTDUMP;
+    nv_vm_flags_set(vma, VM_DONTEXPAND | VM_DONTDUMP);
     vma->vm_ops = &nv_rs_rmapi_vm_operations;
     for (index = mapping->page_index; index < mapping->page_index + pages; index++) {
         /* On failure the caller removes the area and with it the pages inserted so far. */

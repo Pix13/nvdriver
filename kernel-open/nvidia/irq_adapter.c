@@ -11,6 +11,13 @@
 #endif
 #include "pci_adapter.h"
 #include "irq_adapter.h"
+
+/* PCI_IRQ_INTX is the modern spelling of PCI_IRQ_LEGACY (4.14+); RHEL 5.14
+ * keeps the flag under the old name too, but some trees only ship one. */
+#ifndef PCI_IRQ_INTX
+#define PCI_IRQ_INTX PCI_IRQ_LEGACY
+#endif
+
 struct nv_rs_irq_vector { struct nv_rs_irq *owner; unsigned int index; int linux_irq; bool requested; };
 struct nv_rs_irq {
     struct nv_rs_pci *pci;
@@ -74,7 +81,7 @@ static int nv_rs_irq_alloc_cold(struct nv_rs_irq *owner, unsigned int allowed,
             return result;
     }
     if (allowed & NV_RS_IRQ_INTX)
-        return pci_alloc_irq_vectors(owner->pdev, 1, 1, PCI_IRQ_LEGACY);
+        return pci_alloc_irq_vectors(owner->pdev, 1, 1, PCI_IRQ_INTX);
     return -EIO;
 }
 
@@ -110,7 +117,7 @@ static int nv_rs_irq_prepare_internal(struct nv_rs_pci *pci, unsigned int allowe
     }
     if (allowed & NV_RS_IRQ_MSIX) flags |= PCI_IRQ_MSIX;
     if (allowed & NV_RS_IRQ_MSI) flags |= PCI_IRQ_MSI;
-    if (allowed & NV_RS_IRQ_INTX) flags |= PCI_IRQ_LEGACY;
+    if (allowed & NV_RS_IRQ_INTX) flags |= PCI_IRQ_INTX;
     if (cold_pci)
         error = nv_rs_irq_alloc_cold(owner, allowed, max_vectors);
     else
