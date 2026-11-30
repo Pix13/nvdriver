@@ -11,6 +11,12 @@
 #include <linux/spinlock.h>
 #include <linux/interrupt.h>
 #include "nano_timer_adapter.h"
+/* timer_container_of() replaced from_timer() in 6.16, while RHEL 9.8
+ * backported it into its 5.14 tree and dropped the old spelling. Select on
+ * helper presence so both upstream and vendor trees compile unchanged. */
+#ifndef timer_container_of
+#define timer_container_of(var, timer, field) from_timer(var, timer, field)
+#endif
 struct nv_rs_nano_timer {
     struct hrtimer timer;
     struct timer_list jiffy_timer;
@@ -39,11 +45,7 @@ static enum hrtimer_restart fire(struct hrtimer *timer)
 }
 static void fire_jiffy(struct timer_list *timer)
 {
-#if defined(RHEL_RELEASE_CODE) || LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
     struct nv_rs_nano_timer *owner=timer_container_of(owner,timer,jiffy_timer);
-#else
-    struct nv_rs_nano_timer *owner=from_timer(owner,timer,jiffy_timer);
-#endif
     owner->callback(owner->payload);
 }
 static int create(nv_rs_nano_callback callback,void *payload,

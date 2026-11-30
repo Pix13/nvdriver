@@ -13,8 +13,8 @@
     "no_PCI_aliases": true
   },
   "largest_conservative_function_stack_bytes": 1000,
-  "object_sha256": "5d6b77eb44eecb1104c557f42ced7148bfb7d819650f4372043b3c2bd309c02f",
-  "module_sha256": "1e03256209f08aab0a229969437445034dc82f08b644a21d093a42c2fae5ff9c",
+  "object_sha256": "6f30328c7236c72948ba22f4acc164164d3f9a9f213d98cfb48d197f4d1efc46",
+  "module_sha256": "f1a820afc9252b755e758aa87b3f34a7dadcad68f3486f5b436bf78e6c535868",
   "undefined_kernel_symbols": [
     "                 U acpi_evaluate_object",
     "                 U alloc_pages",
@@ -43,6 +43,8 @@
     "                 U disable_irq",
     "                 U dma_alloc_attrs",
     "                 U dma_buf_export",
+    "                 U dma_buf_fd",
+    "                 U dma_buf_put",
     "                 U dma_free_attrs",
     "                 U dma_map_page_attrs",
     "                 U dma_map_resource",
@@ -165,6 +167,7 @@
     "                 U schedule_timeout",
     "                 U __SCT__might_resched",
     "                 U __SCT__preempt_schedule",
+    "                 U seq_printf",
     "                 U seq_puts",
     "                 U set_memory_uc",
     "                 U set_memory_wb",
