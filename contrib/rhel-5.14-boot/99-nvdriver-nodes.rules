@@ -1,0 +1,1 @@
+ACTION=="add", KERNEL=="nvidia-rs-rmapi-ctl", RUN+="/bin/systemctl restart --no-block nvdriver-nodes.service"
