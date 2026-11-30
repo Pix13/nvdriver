@@ -72,6 +72,17 @@ if lsmod | grep -q '^nvidia_rs '; then
 fi
 
 echo "== install =="
+# The ROM/firmware pack the first open loads (tools/extract_gv100_firmware.py
+# writes it under target/firmware): without it PMU bring-up returns
+# NOT_SUPPORTED and every CUDA open fails with EOPNOTSUPP.
+if [ -d target/firmware/nvidia-rs ]; then
+  for fw in target/firmware/nvidia-rs/*/*.fw; do
+    [ -e "$fw" ] || continue
+    rel=${fw#target/firmware/}
+    sudo install -d -m 0755 "/lib/firmware/$(dirname "$rel")"
+    sudo install -m 0644 "$fw" "/lib/firmware/$rel"
+  done
+fi
 sudo install -d -m 0755 "$INSTALL_DIR"
 for ko in "${KO_FILES[@]}"; do
   sudo install -m 0644 "$ko" "$INSTALL_DIR/"
