@@ -12,8 +12,13 @@ resolves to `nvidia_rs` and the stock module never loads.
 | `nvdriver.conf` | `/etc/modprobe.d/nvdriver.conf` |
 | `90-nvdriver.conf` | `/etc/dracut.conf.d/90-nvdriver.conf` |
 | `nodes.sh` | `/etc/nvdriver/nodes.sh` (mode 755) |
+| `nvidia-modprobe.mask` | `/etc/nvdriver/nvidia-modprobe.mask` (mode 0644) |
 | `nvdriver-nodes.service` | `/etc/systemd/system/nvdriver-nodes.service` |
 | `99-nvdriver-nodes.rules` | `/etc/udev/rules.d/99-nvdriver-nodes.rules` |
+
+`nvidia-modprobe.mask` is empty on purpose: `nodes.sh` bind-mounts it over
+`/usr/bin/nvidia-modprobe` to mask the tool, so only the file's inode serves as
+the mount source and its content is never read.
 
 Also set `modules-load.d/nvdriver.conf` to `nvidia_rs`, `load-kmods = false` in
 `/etc/nvidia-container-runtime/config.toml`, then `dracut -f` and reboot.
