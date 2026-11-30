@@ -233,12 +233,12 @@ module_param_named(NVreg_ForceP2P, force_p2p, uint, 0444);
 /*
  * GSP-RM wire protocol ABI version for Turing-Blackwell-Rubin GPUs:
  *   620 (default) = 620.70.06 MCTP+NVDM+GMCAPI framing & firmware paths
- *   580           = 580.178.04 legacy 0x30 XOR-checksum framing & firmware paths
+ *   580           = 580.196.07 legacy 0x30 XOR-checksum framing & firmware paths
  */
 static unsigned int gsp_abi = 620;
 module_param(gsp_abi, uint, 0444);
 MODULE_PARM_DESC(gsp_abi,
-                 "GSP-RM wire protocol ABI for Turing-Blackwell-Rubin (620=620.70.06 MCTP+NVDM default, 580=580.178.04)");
+                 "GSP-RM wire protocol ABI for Turing-Blackwell-Rubin (620=620.70.06 MCTP+NVDM default, 580=580.196.07)");
 
 static DEFINE_MUTEX(nv_rs_sysmem_pool_lock);
 static LIST_HEAD(nv_rs_sysmem_pool);
@@ -258,7 +258,7 @@ static int nv_rs_proc_params_show(struct seq_file *m, void *v)
 static int nv_rs_proc_version_show(struct seq_file *m, void *v)
 {
     (void)v;
-    seq_puts(m, "NVRM version: nvdriver (clean-room Rust) 580.178.04 (GSP-RM 620.70.06)\n");
+    seq_puts(m, "NVRM version: nvdriver (clean-room Rust) 580.196.07 (GSP-RM 620.70.06)\n");
     return 0;
 }
 

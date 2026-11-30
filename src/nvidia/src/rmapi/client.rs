@@ -81,15 +81,15 @@ pub const IMPLEMENTED: [u32; 20] = [
 ];
 
 /// Strings the original returns for 0x13e and 0x101 (read from its replies under emulation).
-/// A driver that presents the 580.178.04 interface has to report this identity: the
+/// A driver that presents the 580.196.07 interface has to report this identity: the
 /// userspace libraries compare the driver version string with their own.
-pub const DRIVER_VERSION: &[u8] = b"580.178.04";
+pub const DRIVER_VERSION: &[u8] = b"580.196.07";
 pub const VERSION: &[u8] = b"rel/gpu_drv/r580/r582_73-627";
 pub const DRIVER_BRANCH: &[u8] = b"r582_73";
 pub const TITLE: &[u8] = b"Private r582_73 rel/gpu_drv/r580/r582_73-627 unknown";
 pub const CHANGELIST: u32 = 0x024a_e753;
 /// The same three strings with their terminators, as 0x101 copies them out.
-pub const DRIVER_VERSION_Z: &[u8] = b"580.178.04\0";
+pub const DRIVER_VERSION_Z: &[u8] = b"580.196.07\0";
 pub const VERSION_Z: &[u8] = b"rel/gpu_drv/r580/r582_73-627\0";
 pub const TITLE_Z: &[u8] = b"Private r582_73 rel/gpu_drv/r580/r582_73-627 unknown\0";
 
